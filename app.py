@@ -1703,7 +1703,8 @@ def apply_recurring_orders():
     month = request.form.get("month") or next_month_str()
     instances = instances_for_month(month)
     rec_rows = g.db.execute(
-        "SELECT ro.*, c.name AS client_name FROM recurring_orders ro JOIN clients c ON c.id=ro.client_id"
+        "SELECT ro.*, c.name AS client_name, c.default_pickup"
+        " FROM recurring_orders ro JOIN clients c ON c.id=ro.client_id"
     ).fetchall()
     by_weekday = defaultdict(list)
     for r in rec_rows:
@@ -1748,15 +1749,19 @@ def apply_recurring_orders():
             elif (rec["qty_original"] + rec["qty_matcha"]
                   + rec["qty_hojicha"] + rec["qty_other"]) > 0:
                 # A default of 0 pieces means no order that day: don't create one.
+                # A client set to default to pop-up gets a pop-up order, as the
+                # order form does — otherwise it lands as a delivery and drops
+                # out of the summary's pop-up list.
+                is_pickup = 1 if rec["default_pickup"] else 0
                 g.db.execute(
                     """INSERT INTO orders
                          (client_id, date, qty_original, qty_matcha, qty_hojicha, qty_other,
-                          delivery_date, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                          delivery_date, is_pickup, pickup_kind, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (rec["client_id"], inst["date"],
                      rec["qty_original"], rec["qty_matcha"],
                      rec["qty_hojicha"], rec["qty_other"],
-                     del_date, database.now_iso()),
+                     del_date, is_pickup, "popup", database.now_iso()),
                 )
                 added += 1
     g.db.commit()

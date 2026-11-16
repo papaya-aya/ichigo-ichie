@@ -901,6 +901,40 @@ def main():
         if not ok:
             failures.append(f"recurring {label}")
 
+    # ---- recurring apply makes pop-up orders for pop-up clients -----------
+    # Regression: apply ignored clients.default_pickup, so a pop-up client's
+    # recurring orders landed as deliveries and vanished from the summary's
+    # "Adjust what a pop-up actually sold" list (Binge after 11/3).
+    print("\nrecurring pop-up client")
+    con.execute("INSERT INTO clients (id,name,active,default_pickup)"
+                " VALUES (91,'Popup Rec',1,1)")
+    con.execute("INSERT INTO recurring_orders (client_id,weekday,qty_original)"
+                " VALUES (91,2,30)")
+    con.commit()
+    harness.appmod.date = _FrozenDate
+    try:
+        cl.post("/owner/recurring-orders/apply", data={"month": "2027-03"})
+    finally:
+        harness.appmod.date = real_date
+    pr = con.execute("SELECT is_pickup, pickup_kind FROM orders"
+                     " WHERE client_id=91 AND date='2027-03-03'").fetchone()
+    nr = con.execute("SELECT is_pickup FROM orders"
+                     " WHERE client_id=21 AND date='2027-03-03'").fetchone()
+    summ = cl.get("/owner/summary?month=2027-03").get_data(as_text=True)
+    pop_part = summ.split("Adjust what a pop-up actually sold", 1)
+    checks = [
+        ("pop-up client gets a pop-up",
+         pr is not None and pr["is_pickup"] == 1
+         and pr["pickup_kind"] == "popup"),
+        ("delivery client stays delivery", nr is not None and nr["is_pickup"] == 0),
+        ("listed under pop-up sales",
+         len(pop_part) == 2 and "Popup Rec" in pop_part[1]),
+    ]
+    for label, ok in checks:
+        print(f"  {'ok  ' if ok else 'FAIL'} {label:<32}")
+        if not ok:
+            failures.append(f"recurring pop-up {label}")
+
     # ---- removing recurring defaults asks about upcoming orders -----------
     # Removing a recurring default first shows the client's orders from today
     # onward on that weekday. The owner keeps them or deletes them; orders
